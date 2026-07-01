@@ -96,6 +96,55 @@ php artisan queue:work --tries=3
 | ผู้ตรวจสอบ/ผู้บริหาร | `reviewer@example.com` |
 | ครู (ตัวอย่าง, ใช้งานผ่าน REST API) | `teacher@example.com` |
 
+## การ Deploy ด้วย Docker
+
+โปรเจกต์นี้มีไฟล์ `Dockerfile` และ `docker-compose.yml` พร้อมใช้งาน เหมาะสำหรับ deploy
+บนโฮสต์ทั่วไปที่รองรับ Docker (VPS, Cloud VM ฯลฯ) โดยรันเพียงไม่กี่คำสั่ง
+
+### โครงสร้าง
+
+- **Dockerfile** — multi-stage build: ติดตั้ง Composer dependencies, build เอเซ็ต
+  Tailwind/Vite ด้วย Node.js แล้วรวมเป็นอิมเมจสุดท้าย (PHP 8.4-FPM + Nginx ควบคุม
+  ด้วย Supervisor ในคอนเทนเนอร์เดียว จึงไม่ต้องแชร์ไฟล์ระหว่างคอนเทนเนอร์เว็บ)
+- **docker-compose.yml** — ประกอบด้วย 4 services: `db` (MySQL 8), `app` (เว็บ),
+  `queue` (queue worker), `scheduler` (Laravel Scheduler) ทุก service ใช้อิมเมจเดียวกัน
+
+### ขั้นตอน deploy
+
+```bash
+# 1. คัดลอกไฟล์ .env และตั้งค่าให้ครบถ้วน (โดยเฉพาะ APP_KEY, DB_PASSWORD, OPENAI_API_KEY)
+cp .env.example .env
+php artisan key:generate --show   # นำค่าที่ได้ไปใส่ใน APP_KEY ของ .env
+
+# ตั้งค่าฐานข้อมูลใน .env ให้ DB_HOST=db (docker-compose จะ override ให้อัตโนมัติอยู่แล้ว
+# แต่ต้องตั้ง DB_DATABASE / DB_USERNAME / DB_PASSWORD / DB_ROOT_PASSWORD ให้ตรงกับที่ต้องการ)
+
+# 2. build และรันทุก service แบบเบื้องหลัง
+docker compose up -d --build
+
+# 3. seed ข้อมูลเริ่มต้น (ครั้งแรกเท่านั้น) — migration รันอัตโนมัติแล้วโดย container "app"
+docker compose exec app php artisan db:seed --force
+```
+
+หลังจากนั้นเข้าใช้งานได้ที่ `http://<โฮสต์ของคุณ>` (ค่าเริ่มต้น mapping พอร์ต 80
+ปรับได้ผ่านตัวแปร `APP_PORT` ใน `.env`) และแผงควบคุมผู้ดูแลระบบที่ `/admin`
+
+### คำสั่งที่ใช้บ่อย
+
+```bash
+docker compose logs -f app          # ดู log ของเว็บเซิร์ฟเวอร์
+docker compose logs -f queue        # ดู log ของ queue worker
+docker compose exec app php artisan migrate --force   # รัน migration เพิ่มเติมด้วยตนเอง
+docker compose down                 # หยุดทุก service (ข้อมูลใน volume ยังอยู่)
+```
+
+> **หมายเหตุ**: ไฟล์ deploy ชุดนี้เขียนขึ้นตามมาตรฐานทั่วไปและตรวจสอบความถูกต้องของ
+> ไวยากรณ์ (Dockerfile, docker-compose.yml, entrypoint.sh, nginx.conf) แล้ว แต่ยังไม่ได้
+> ทดสอบ `docker build` แบบเต็มรูปแบบในสภาพแวดล้อมที่พัฒนาระบบนี้ เนื่องจากนโยบายเครือข่าย
+> ของ sandbox ไม่อนุญาตให้ดึงอิมเมจฐาน (base image) จาก Docker Hub ได้ แนะนำให้รัน
+> `docker compose up -d --build` และตรวจสอบผลลัพธ์อีกครั้งในสภาพแวดล้อมจริงก่อนใช้งานจริง
+> หากพบปัญหาระหว่าง build แจ้งข้อความ error กลับมาได้ทันที
+
 ## REST API (สำหรับแอปพลิเคชันภายนอก/มือถือ)
 
 ยืนยันตัวตนผ่าน Laravel Sanctum (Bearer Token) เส้นทางทั้งหมดขึ้นต้นด้วย `/api/v1`
